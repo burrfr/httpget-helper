@@ -1,0 +1,5 @@
+{
+  "timeout": 15,
+  "user_agent": "httpget/0.1",
+  "follow_redirects": true
+}
