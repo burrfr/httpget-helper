@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT_DIR=$(CDPATH= cd -- "${SCRIPT_DIR}/.." && pwd)
+# shellcheck source=../lib/common.sh
+. "${ROOT_DIR}/lib/common.sh"
+
+need_value() {
+  if [ "$#" -lt 2 ]; then
+    printf 'missing value for %s\n' "$1" >&2
+    exit 2
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+Usage: httpget [options] URL
+
+Options:
+  --method METHOD   HTTP method (default: GET)
+  --data DATA       Request body; implies POST unless --method is set
+  --timeout SEC     Maximum request time (default: config or 15)
+  --user-agent UA   User-Agent header
+  --no-follow       Do not follow redirects
+  --config FILE     Config file (default: config/httpget.yml)
+  --dry-run         Print the curl command without sending it
+  -h, --help        Show this help
+EOF
+}
+
+main() {
+  local method="GET"
+  local method_set=0
+  local data=""
+  local timeout=""
+  local user_agent=""
+  local follow=""
+  local config="${HTTPGET_CONFIG:-${ROOT_DIR}/config/httpget.yml}"
+  local dry_run=0
+  local url=""
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --method) need_value "$@"; method=$2; method_set=1; shift 2 ;;
+      --data) need_value "$@"; data=$2; shift 2 ;;
+      --timeout) need_value "$@"; timeout=$2; shift 2 ;;
+      --user-agent) need_value "$@"; user_agent=$2; shift 2 ;;
+      --no-follow) follow="false"; shift ;;
+      --config) need_value "$@"; config=$2; shift 2 ;;
+      --dry-run) dry_run=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      --) shift; break ;;
+      -*) printf 'unknown option: %s\n' "$1" >&2; exit 2 ;;
+      *) url=$1; shift; break ;;
+    esac
+  done
+
+  if [ -z "$url" ] && [ "$#" -gt 0 ]; then
+    url=$1
+    shift
+  fi
+  if [ -z "$url" ]; then
+    usage >&2
+    exit 2
+  fi
+  if [ "$#" -gt 0 ]; then
+    printf 'unexpected argument: %s\n' "$1" >&2
+    exit 2
+  fi
+
+  if [ -z "$timeout" ]; then timeout=$(config_value "$config" timeout || printf '15'); fi
+  if [ -z "$user_agent" ]; then user_agent=$(config_value "$config" user_agent || printf 'httpget/0.1'); fi
+  if [ -z "$follow" ]; then follow=$(config_value "$config" follow_redirects || printf 'true'); fi
+  if [ "$method_set" -eq 0 ] && [ -n "$data" ]; then method="POST"; fi
+
+  local curl_args=(--silent --show-error --max-time "$timeout" --user-agent "$user_agent")
+  if [ "$follow" = "true" ]; then curl_args+=(--location); fi
+  if [ "$method" != "GET" ]; then curl_args+=(--request "$method"); fi
+  if [ -n "$data" ]; then curl_args+=(--data "$data"); fi
+
+  if [ "$dry_run" -eq 1 ]; then
+    printf 'curl'
+    printf ' %q' "${curl_args[@]}" "$url"
+    printf '\n'
+    return 0
+  fi
+
+  if ! command -v curl >/dev/null 2>&1; then
+    printf 'curl is required\n' >&2
+    return 127
+  fi
+
+  local body_file metrics rc code time
+  body_file=$(mktemp "${TMPDIR:-/tmp}/httpget.XXXXXX")
+  set +e
+  metrics=$(curl "${curl_args[@]}" --output "$body_file" --write-out '%{http_code} %{time_total}' "$url")
+  rc=$?
+  set -e
+  cat "$body_file"
+  rm -f "$body_file"
+  IFS=' ' read -r code time <<<"$metrics" || true
+  printf 'status=%s time=%ss\n' "$code" "$time" >&2
+  return "$rc"
+}
+
+main "$@"
