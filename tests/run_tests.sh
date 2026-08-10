@@ -45,6 +45,15 @@ assert_contains "dry run data" "--data name=audit" "$dry"
 assert_contains "dry run timeout" "--max-time 3" "$dry"
 assert_contains "dry run url" "http://127.0.0.1:8080/health" "$dry"
 
+set +e
+"$BIN" >/dev/null 2>&1
+missing_rc=$?
+"$BIN" --bogus >/dev/null 2>&1
+option_rc=$?
+set -e
+check "missing url exits 2" "2" "$missing_rc"
+check "unknown option exits 2" "2" "$option_rc"
+
 if [ "$failures" -ne 0 ]; then
   printf '%s test(s) failed\n' "$failures" >&2
   exit 1
