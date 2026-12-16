@@ -45,6 +45,10 @@ assert_contains "dry run data" "--data name=audit" "$dry"
 assert_contains "dry run timeout" "--max-time 3" "$dry"
 assert_contains "dry run url" "http://127.0.0.1:8080/health" "$dry"
 
+missing_dry=$("$BIN" --dry-run --config "$ROOT_DIR/config/missing.yml" http://127.0.0.1:8080/health)
+assert_contains "missing config timeout" "--max-time 15" "$missing_dry"
+assert_contains "missing config agent" "--user-agent httpget/0.1" "$missing_dry"
+
 set +e
 "$BIN" >/dev/null 2>&1
 missing_rc=$?
